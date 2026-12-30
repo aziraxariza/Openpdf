@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenPDF: chat with your PDFs</title>
+<style>
+:root{--bg:#f6f8fb;--fg:#172033;--line:#ccd5e3;--mark:#ffe45c;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#131a2a;--fg:#e8edf7;--line:#34405a;--mark:#6b5b00}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,sans-serif;background:var(--bg);color:var(--fg);display:grid;grid-template-columns:240px 1fr 380px;height:100vh}
+aside,main,section{padding:16px;overflow:auto;min-width:0}aside,main{border-right:1px solid var(--line)}
+button,input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}#drop{display:block;border:2px dashed var(--line);padding:20px;text-align:center;cursor:pointer}
+canvas{width:100%;background:#fff}.row{display:flex;gap:6px;margin:8px 0;align-items:center}.row span{flex:1;overflow-wrap:anywhere;cursor:pointer}
+.msg{white-space:pre-wrap;border-bottom:1px solid var(--line);padding:8px 0}.cite{background:var(--mark);border:0;padding:0 6px}textarea{width:100%}
+@media(max-width:900px){body{display:block;height:auto}}
+</style>
+<aside><h1>OpenPDF</h1><p>Ask your PDFs questions and check every answer against the page.</p>
+<label id="drop">Drop a PDF here or click to choose<input id="file" type="file" accept="application/pdf" hidden></label>
+<div id="list"></div><p><small>Guest files are deleted after 24 hours. Excerpts are sent to an AI provider, so don't upload sensitive files.</small></p><button id="new">New chat</button></aside>
+<main><div class="row"><button id="prev">Previous</button><span id="pg">Upload or select a PDF</span><button id="next">Next</button></div><canvas id="view"></canvas></main>
+<section><div id="chat"><p>Tick one or more documents, then ask a question.</p></div><p id="status" role="status"></p><textarea id="q" rows="3" maxlength="1000" placeholder="Ask about your documents"></textarea><button id="send">Ask</button></section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const $=s=>document.getElementById(s);
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+let token=localStorage.token;
+if(!token){token=localStorage.token=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('')}
+let pdf,cur,page=1,history=[],picked=new Set();
+async function api(url,o={}){const r=await fetch(url,{...o,headers:{'X-Token':token,...o.headers}});if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(typeof e.detail=='string'?e.detail:'Request failed')}return r}
+async function run(msg,fn){$('status').textContent=msg;try{await fn();$('status').textContent=''}catch(e){$('status').textContent=e.message}}
+function el(tag,text,fn){const e=document.createElement(tag);e.textContent=text;if(fn)e.onclick=fn;return e}
+async function draw(){if(!pdf)return;const p=await pdf.getPage(page),v=p.getViewport({scale:1.5}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;await p.render({canvasContext:c.getContext('2d'),viewport:v}).promise;$('view').width=v.width;$('view').height=v.height;$('view').getContext('2d').drawImage(c,0,0);$('pg').textContent=`Page ${page} of ${pdf.numPages}`}
+async function show(id,n=1){await run('Opening…',async()=>{if(cur!==id){const data=await(await api(`/api/docs/${id}/file`)).arrayBuffer();pdf=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;cur=id}page=n;await draw()})}
+async function load(){const d=await(await api('/api/docs')).json();$('list').replaceChildren(...d.map(x=>{const r=el('div','');r.className='row';const b=el('input','');b.type='checkbox';b.checked=picked.has(x.id);b.onchange=()=>b.checked?picked.add(x.id):picked.delete(x.id);r.append(b,el('span',x.name,()=>show(x.id)),el('button','Delete',async()=>{await api('/api/docs/'+x.id,{method:'DELETE'});picked.delete(x.id);if(cur===x.id){pdf=cur=null;$('view').width=0}load()}));return r}));if(!d.length)$('list').textContent='No documents yet.'}
+function upload(f){if(!f)return;run('Processing PDF…',async()=>{const b=new FormData();b.append('file',f);const{id}=await(await api('/api/docs',{method:'POST',body:b})).json();picked.add(id);await load();await show(id)})}
+$('file').onchange=e=>{upload(e.target.files[0]);e.target.value=''};
+document.ondragover=e=>e.preventDefault();document.ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files[0])};
+$('send').onclick=()=>{const q=$('q').value.trim();if(!q||$('send').disabled)return;$('send').disabled=true;run('Thinking…',async()=>{const d=await(await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:[...picked],question:q,history:history.slice(-4)})})).json();
+const m=el('div','');m.className='msg';d.answer.split(/(\[\d+\])/).forEach(t=>{const s=d.sources.find(s=>`[${s.n}]`===t);if(s){const b=el('button',`${s.name}, p.${s.page}`,()=>show(s.doc,s.page));b.className='cite';b.title=s.text;m.append(b)}else m.append(t)});
+const you=el('div','You: '+q);you.className='msg';$('chat').append(you,m);history.push({role:'user',content:q},{role:'assistant',content:d.answer.slice(0,4000)});$('q').value=''}).finally(()=>$('send').disabled=false)};
+$('prev').onclick=()=>{if(page>1){page--;draw()}};$('next').onclick=()=>{if(pdf&&page<pdf.numPages){page++;draw()}};
+$('new').onclick=()=>{history=[];$('chat').replaceChildren()};
+run('',load);
+</script></html>
