@@ -14,3 +14,8 @@ def test_upload_isolation_delete():
     assert c.post("/api/docs", headers=a, files={"file": ("x.pdf", b"nope")}).status_code == 415
     c.delete(f"/api/docs/{did}", headers=a)
     assert c.get("/api/docs", headers=a).json() == []
+
+def test_pages():
+    c = TestClient(main.app)
+    for path in ("/", "/app", "/dashboard", "/static/style.css"):
+        assert c.get(path).status_code == 200

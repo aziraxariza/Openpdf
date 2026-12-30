@@ -7,7 +7,7 @@ Guest sessions, multi-PDF questions, clickable page citations, OCR (first 20 sca
 ## Run locally
 Fork, then:
 
-    git clone https://github.com/<you>/openpdf && cd openpdf
+    git clone https://github.com/aziraxariza/Openpdf && cd Openpdf
     pip install -r requirements.txt
     export LLM_API_KEY=your_key   # see .env.example
     uvicorn main:app --reload
